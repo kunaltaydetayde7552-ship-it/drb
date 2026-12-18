@@ -3,6 +3,57 @@ require_relative 'drbtest'
 
 module DRbTests
 
+class MainLoopClient
+  attr_reader :closed
+
+  def uri
+    nil
+  end
+
+  def recv_request
+    [Object.new, :to_s, [], nil]
+  end
+
+  def send_reply(_succ, _result)
+    raise SystemStackError, 'reply serialization failed'
+  end
+
+  def close
+    @closed = true
+  end
+end
+
+class MainLoopProtocol
+  def initialize(client)
+    @client = client
+  end
+
+  def accept
+    @client
+  end
+end
+
+class TestDRbServerMainLoop < Test::Unit::TestCase
+  def test_closes_client_when_reply_serialization_raises_non_standard_error
+    client = MainLoopClient.new
+    server = DRb::DRbServer.allocate
+    server.instance_variable_set(:@config, { verbose: false })
+    server.instance_variable_set(:@protocol, MainLoopProtocol.new(client))
+    server.instance_variable_set(:@exported_uri, [])
+    server.instance_variable_set(:@front, Object.new)
+    server.instance_variable_set(:@grp, ThreadGroup.new)
+    server.instance_variable_set(:@thread, Thread.current)
+
+    server.send(:main_loop)
+    Timeout.timeout(2) do
+      sleep 0.01 until client.closed
+    end
+    assert_true(client.closed)
+  ensure
+    server&.instance_variable_get(:@grp)&.list&.each(&:kill)
+  end
+end
+
 class TestDRbCore < Test::Unit::TestCase
   include DRbCore
 
